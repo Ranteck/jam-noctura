@@ -69,6 +69,7 @@ encargo del turno, escrito en un archivo.
 - GIVEN una sesión parada esperando a Denis WHEN chequea THEN no cuenta como trabajando.
 - GIVEN un worker sin actividad desde hace 1 hora WHEN chequea THEN lo anota como trabado y apaga.
 - GIVEN un worker sin tokens hasta dentro de 3 horas WHEN chequea THEN no lo cuenta como trabado y espera.
+- GIVEN un worker con el aviso "resets 3 days" sin hora y su semanal al 100 % WHEN chequea a las 5 h 15 min THEN sigue `esperando-reset`.
 
 ## Lo que queda al builder
 Estructura en skills, formato de la ficha, ubicación del informe, cómo leer el uso de tokens y cómo
@@ -82,3 +83,4 @@ detectar sesiones trabajando.
 
 ## Cambios
 - 2026-12-02: escenario del límite semanal en "Límites (REQ-8, REQ-9)"; el despertador usa el reset de la ventana agotada. OK de Denis: "dale, agregá el escenario a la spec".
+- 2026-12-02: escenario en "Cierre (REQ-11, REQ-12)"; un aviso de límite sin hora usa el reset de la ventana de uso al 95 % o más, y las 5 h quedan solo sin datos. OK de Denis al aprobar el plan, que incluía esta enmienda.
