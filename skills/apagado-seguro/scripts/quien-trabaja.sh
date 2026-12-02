@@ -11,13 +11,36 @@ _date_with_tz() {
   fi
 }
 
+guardar_resets_claude() (
+  local ahora="$1"
+  shift
+  local dir="${APAGADO_ESTADO_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/apagado-seguro}"
+  local archivo="$dir/claude-resets.json" guardados nuevos temporal
+  # El estado es auxiliar: si falla, clasificar conserva la evidencia de esta consulta.
+  mkdir -p -- "$dir" && exec 9>"$dir/claude-resets.lock" && flock -x 9 || return 1
+  guardados=$(jq -ces 'select(length == 1) | .[0] | arrays' "$archivo") || guardados='[]'
+  nuevos=$(jq -cn --argjson ahora "$ahora" --argjson guardados "$guardados" '
+    ($guardados + ($ARGS.positional | map(tonumber)))
+    | map(numbers | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora))
+    | unique
+  ' --args "$@") || return 1
+  if [[ "$nuevos" != "$guardados" ]]; then
+    temporal=$(mktemp -- "$dir/.claude-resets.XXXXXXXX") || return 1
+    if ! printf '%s\n' "$nuevos" > "$temporal" || ! mv -fT -- "$temporal" "$archivo"; then
+      rm -f -- "$temporal"
+      return 1
+    fi
+  fi
+  jq -r 'max // empty' <<< "$nuevos"
+)
+
 reset_por_uso() {
   local agente="$1" ahora="$2"
-  local datos epoch config_dir fechas rollout reset=""
+  local datos epoch config_dir fechas reset=""
   case "$agente" in
     claude)
       local uso_claude="${USO_CLAUDE_COMMAND:-${BASH_SOURCE[0]%/*}/../../despertador-limite/scripts/uso-claude.sh}"
-      local fecha config_dirs
+      local fecha config_dirs resets=()
       IFS=: read -r -a config_dirs <<< "${CLAUDE_USAGE_CONFIG_DIRS-$HOME/.claude:$HOME/.claude-personal}"
       for config_dir in "${config_dirs[@]}"; do
         [[ -n "$config_dir" && -f "$config_dir/.credentials.json" ]] || continue
@@ -36,31 +59,33 @@ reset_por_uso() {
         fi
         while IFS= read -r fecha; do
           if [[ -n "$fecha" ]] && epoch=$(date -d "$fecha" +%s 2>/dev/null) &&
-            (( epoch + 900 > ahora && epoch > 0 && epoch <= 4102444800 && epoch > ${reset:-0} )); then
-            reset="$epoch"
+            (( epoch + 900 > ahora && epoch > 0 && epoch <= 4102444800 )); then
+            resets+=("$epoch")
+            if (( epoch > ${reset:-0} )); then
+              reset="$epoch"
+            fi
           fi
         done <<< "$fechas"
       done
+      if epoch=$(guardar_resets_claude "$ahora" "${resets[@]}" 2>/dev/null); then
+        reset="$epoch"
+      fi
       ;;
     codex)
-      while IFS= read -r -d '' rollout; do
-        rollout="${rollout#* }"
-        # Un rollout en curso puede tener una última línea todavía incompleta.
-        if epoch=$(jq -nRr --argjson ahora "$ahora" '
-          reduce (inputs | fromjson? | objects
-            | ((.payload | objects | .rate_limits), .rate_limits)
-            | objects | (.primary, .secondary) | objects
-            | select(.used_percent | numbers | . >= 95 and . <= 100)
-            | .resets_at | numbers
-            | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora)
-          ) as $epoch (0; if $epoch > . then $epoch else . end)
-        ' "$rollout" 2>/dev/null) && (( epoch > ${reset:-0} )); then
-          reset="$epoch"
-        fi
-      done < <(
-        find "${CODEX_SESSIONS_DIR:-$HOME/.codex/sessions}" -type f -name 'rollout-*.jsonl' -printf '%T@ %p\0' 2>/dev/null |
-          sort -z -nr | head -z -n 20
-      )
+      # Conserva también la evidencia de una ventana semanal durante su gracia.
+      reset=$(jq -nRr --argjson ahora "$ahora" '
+        reduce (inputs | fromjson? | objects
+          | ((.payload | objects | .rate_limits), .rate_limits)
+          | objects | (.primary, .secondary) | objects
+          | select(.used_percent | numbers | . >= 95 and . <= 100)
+          | .resets_at | numbers
+          | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora)
+        ) as $epoch (null; if . == null or $epoch > . then $epoch else . end)
+        | . // empty
+      ' < <(
+        find "${CODEX_SESSIONS_DIR:-$HOME/.codex/sessions}" -type f -name 'rollout-*.jsonl' \
+          -newermt "@$((ahora - 7 * 86400 - 900))" -exec grep -ahF -- '"rate_limits"' {} + 2>/dev/null
+      )) || reset=""
       ;;
   esac
   printf '%s' "$reset"

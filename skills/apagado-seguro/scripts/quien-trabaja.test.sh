@@ -288,6 +288,7 @@ echo "=== Tests de integración: quien-trabaja.sh y apagar.sh con mock orca ==="
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+export APAGADO_ESTADO_DIR="$TMP_DIR/estado"
 
 mkdir -p "$TMP_DIR/sessions/2026/11/05"
 rollout="$TMP_DIR/sessions/2026/11/05/rollout-test.jsonl"
@@ -321,6 +322,15 @@ res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached ·
 assert_eq "$res" "esperando-reset" "Una cuota distinta al 4 % no oculta el reset semanal de Codex"
 rm "$nuevo_rollout"
 
+for n in {1..20}; do
+  reciente="${rollout%/*}/rollout-reciente-$n.jsonl"
+  printf '%s\n' '{"type":"session_meta","payload":{}}' > "$reciente"
+  touch -d "@$((ep_0920 + n))" "$reciente"
+done
+res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 360 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 6 * 3600))" codex)
+assert_eq "$res" "esperando-reset" "Codex conserva el reset semanal con 20 rollouts nuevos sin datos"
+rm "${rollout%/*}"/rollout-reciente-*.jsonl
+
 export CODEX_SESSIONS_DIR="$TMP_DIR/sessions"
 export USO_CLAUDE_COMMAND="$TMP_DIR/mock-uso-claude"
 export CLAUDE_USAGE_CONFIG_DIRS="$TMP_DIR/claude:$TMP_DIR/claude-personal"
@@ -346,11 +356,26 @@ res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
 assert_eq "$res" "esperando-reset" "Claude usa el reset semanal de la cuenta al 100 %"
 res=$(clasificar si 2881 "$aviso_sin_hora" "$ep_0920" "$((ep_0920 + 2 * 86400 + 60))" claude)
 assert_eq "$res" "esperando-reset" "Claude sigue esperando un minuto después del reset semanal"
+reset_claude_nuevo=$(date -d "@$((ep_0920 + 9 * 86400))" --iso-8601=seconds)
+printf '{"semanal":{"pct":0,"reset":"%s"}}\n' "$reset_claude_nuevo" > "$TMP_DIR/claude/uso.json"
+res=$(clasificar si 2881 "$aviso_sin_hora" "$ep_0920" "$((ep_0920 + 2 * 86400 + 60))" claude)
+assert_eq "$res" "esperando-reset" "Claude conserva la gracia cuando la API ya muestra la ventana renovada"
+printf '{"semanal":{"pct":100,"reset":"%s"}}\n' "$reset_claude" > "$TMP_DIR/claude/uso.json"
 res=$(clasificar si 2895 "$aviso_sin_hora" "$ep_0920" "$((ep_0920 + 2 * 86400 + 900))" claude)
 assert_eq "$res" "libre" "Claude queda libre al cumplirse la gracia"
 rm "$TMP_DIR/claude/uso.json"
 res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
 assert_eq "$res" "libre" "Claude sigue si falla una cuenta y la otra queda por debajo del 95 %"
+
+printf '%s\n' '[{"reset":1794500000},"1794500000",1794500000000]' > "$APAGADO_ESTADO_DIR/claude-resets.json"
+res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
+assert_eq "$res" "libre" "Claude descarta entradas inválidas del estado"
+printf '%s\n' '{invalido' > "$APAGADO_ESTADO_DIR/claude-resets.json"
+res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
+assert_eq "$res" "libre" "Claude sigue con el fallback si el estado está corrupto"
+printf '{"semanal":{"pct":100,"reset":"%s"}}\n' "$reset_claude" > "$TMP_DIR/claude/uso.json"
+res=$(APAGADO_ESTADO_DIR="$APAGADO_ESTADO_DIR/claude-resets.json" clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
+assert_eq "$res" "esperando-reset" "Claude conserva el reset de la API si falla la ruta de estado"
 
 for rate_limits in \
   '{"secondary":{"used_percent":94.9,"resets_at":1794500000}}' \
