@@ -298,6 +298,47 @@ EOF
 res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 315 * 60))" codex)
 assert_eq "$res" "esperando-reset" "Codex semanal al 100 %: sigue esperando a las 5 h 15 min"
 
+export CODEX_SESSIONS_DIR="$TMP_DIR/sessions"
+export USO_CLAUDE_COMMAND="$TMP_DIR/mock-uso-claude"
+export CLAUDE_USAGE_CONFIG_DIRS="$TMP_DIR/claude:$TMP_DIR/claude-personal"
+
+aviso_sin_hora="limit reached · resets 3 days"
+ep_1435=$((ep_0920 + 315 * 60))
+res=$(clasificar si 315 "limit reached · resets 2:10 PM" "$ep_0920" "$ep_1435" codex)
+assert_eq "$res" "libre" "La hora del aviso tiene prioridad sobre el uso semanal"
+res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" antigravity)
+assert_eq "$res" "libre" "Antigravity usa el fallback de 5 h"
+
+mkdir -p "$TMP_DIR/claude" "$TMP_DIR/claude-personal"
+touch "$TMP_DIR/claude/.credentials.json" "$TMP_DIR/claude-personal/.credentials.json"
+cat > "$USO_CLAUDE_COMMAND" <<'EOF'
+#!/usr/bin/env bash
+cat "$CLAUDE_CONFIG_DIR/uso.json"
+EOF
+chmod +x "$USO_CLAUDE_COMMAND"
+reset_claude=$(date -d "@$((ep_0920 + 2 * 86400))" --iso-8601=seconds)
+printf '{"semanal":{"pct":100,"reset":"%s"}}\n' "$reset_claude" > "$TMP_DIR/claude/uso.json"
+printf '{"semanal":{"pct":94,"reset":"%s"}}\n' "$reset_claude" > "$TMP_DIR/claude-personal/uso.json"
+res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
+assert_eq "$res" "esperando-reset" "Claude usa el reset semanal de la cuenta al 100 %"
+rm "$TMP_DIR/claude/uso.json"
+res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
+assert_eq "$res" "libre" "Claude sigue si falla una cuenta y la otra queda por debajo del 95 %"
+
+for rate_limits in \
+  '{"secondary":{"used_percent":94.9,"resets_at":1794500000}}' \
+  '{"secondary":{"used_percent":100,"resets_at":1793800000}}' \
+  '{"secondary":{"used_percent":101,"resets_at":1794500000}}' \
+  '{"secondary":{"used_percent":"100","resets_at":1794500000}}' \
+  '{"secondary":{"used_percent":100,"resets_at":1794500000.5}}' \
+  '{"secondary":{"used_percent":100,"resets_at":1794500000000}}' \
+  '{}' \
+  '{invalido'; do
+  printf '{"payload":{"rate_limits":%s}}\n' "$rate_limits" > "$rollout"
+  res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" codex)
+  assert_eq "$res" "libre" "Codex vuelve a 5 h con datos no elegibles: $rate_limits"
+done
+
 MOCK_ORCA="$TMP_DIR/mock-orca"
 
 cat << 'EOF' > "$MOCK_ORCA"

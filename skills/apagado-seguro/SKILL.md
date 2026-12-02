@@ -35,7 +35,7 @@ Antes de invocar esta skill:
 ## Reglas de clasificación
 
 - **`trabado`:** Sesión con `idle=no` que lleva 60 o más minutos sin salida. No frena el apagado; se imprime para ser anotada.
-- **`esperando-reset`:** Sesión con `idle=si` y mensaje de límite (`try again at`, `limit reached`, `hit your limit`, `hit your usage limit`) cuya hora de reset más 15 minutos todavía no pasó (`ahora < reset + 15 min`). Bloquea el apagado hasta que se cumpla la ventana. Si ya pasaron más de 15 minutos del reset, se considera `libre` (la sesión ya debería haber vuelto y nadie la retomó).
+- **`esperando-reset`:** Sesión con `idle=si` y mensaje de límite (`try again at`, `limit reached`, `hit your limit`, `hit your usage limit`) cuya hora de reset más 15 minutos todavía no pasó (`ahora < reset + 15 min`). Bloquea el apagado hasta que se cumpla la ventana. Si ya pasaron más de 15 minutos del reset, se considera `libre` (la sesión ya debería haber vuelto y nadie la retomó). Si el aviso no trae hora legible, se usa el reset futuro más tardío entre las ventanas de uso de Claude o Codex al 95 % o más. Si no hay un reset elegible, se toma la última salida más 5 horas (o la hora actual si falta la última salida).
 - **`trabajando`:** Sesión con `idle=no` con menos de 60 minutos sin salida. Bloquea el apagado.
 - **`libre`:** Sesión con `idle=si` sin mensaje de límite (o con el plazo de reset ya vencido). No bloquea.
 - La terminal propia queda excluida automáticamente del chequeo por `$ORCA_PANE_KEY`.

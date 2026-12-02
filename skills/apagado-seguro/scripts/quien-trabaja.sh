@@ -11,12 +11,67 @@ _date_with_tz() {
   fi
 }
 
+reset_por_uso() {
+  local agente="$1" ahora="$2"
+  local datos epoch config_dir fechas rollout reset=""
+  case "$agente" in
+    claude)
+      local uso_claude="${USO_CLAUDE_COMMAND:-${BASH_SOURCE[0]%/*}/../../despertador-limite/scripts/uso-claude.sh}"
+      local fecha config_dirs
+      IFS=: read -r -a config_dirs <<< "${CLAUDE_USAGE_CONFIG_DIRS-$HOME/.claude:$HOME/.claude-personal}"
+      for config_dir in "${config_dirs[@]}"; do
+        [[ -n "$config_dir" && -f "$config_dir/.credentials.json" ]] || continue
+        # Una cuenta inaccesible no impide consultar las demás ni usar el fallback.
+        if ! datos=$(CLAUDE_CONFIG_DIR="$config_dir" "$uso_claude" 2>/dev/null); then
+          continue
+        fi
+        if ! fechas=$(jq -rs '
+          select(length == 1) | .[0] | objects
+          | (.cinco_horas, .semanal) | objects
+          | select(.pct | numbers | . >= 95 and . <= 100)
+          | .reset | strings
+          | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"))
+        ' <<< "$datos" 2>/dev/null); then
+          continue
+        fi
+        while IFS= read -r fecha; do
+          if [[ -n "$fecha" ]] && epoch=$(date -d "$fecha" +%s 2>/dev/null) &&
+            (( epoch > ahora && epoch > 0 && epoch <= 4102444800 && epoch > ${reset:-0} )); then
+            reset="$epoch"
+          fi
+        done <<< "$fechas"
+      done
+      ;;
+    codex)
+      if IFS= read -r -d '' rollout < <(
+        find "${CODEX_SESSIONS_DIR:-$HOME/.codex/sessions}" -type f -name 'rollout-*.jsonl' -printf '%T@ %p\0' 2>/dev/null |
+          sort -z -nr
+      ); then
+        rollout="${rollout#* }"
+        # Un rollout en curso puede tener una última línea todavía incompleta.
+        reset=$(jq -nRr --argjson ahora "$ahora" '
+          reduce (inputs | fromjson? | objects
+            | ((.payload | objects | .rate_limits), .rate_limits)
+            | select(. != null)) as $limites (null; $limites)
+          | objects | [(.primary, .secondary) | objects
+            | select(.used_percent | numbers | . >= 95 and . <= 100)
+            | .resets_at | numbers
+            | select(. > $ahora and . > 0 and . <= 4102444800 and . == floor)]
+          | max // empty
+        ' "$rollout" 2>/dev/null) || reset=""
+      fi
+      ;;
+  esac
+  printf '%s' "$reset"
+}
+
 clasificar() {
   local idle="$1"
   local min_sin_salida="$2"
   local preview="${3:-}"
   local ultima_salida="${4:-0}"
   local ahora="${5:-$(date +%s)}"
+  local agente="${6:-}"
 
   local norm_preview
   norm_preview=$(printf '%s' "$preview" | tr '\r\n\t' ' ' | tr -s ' ')
@@ -126,9 +181,9 @@ clasificar() {
       fi
     fi
 
-    # Si no se puede leer la hora, fallback = base + 5 h.
     if [[ -z "$reset_epoch" ]]; then
-      reset_epoch=$(( base + 5 * 3600 ))
+      reset_epoch=$(reset_por_uso "$agente" "$ahora")
+      reset_epoch="${reset_epoch:-$(( base + 5 * 3600 ))}"
     fi
 
     # Si hay aviso de límite pendiente (ahora < reset + 15 min), esperando-reset manda
@@ -228,7 +283,7 @@ main() {
       idle="si"
     fi
 
-    estado=$(clasificar "$idle" "$min_sin_salida" "$preview" "$last_output_s" "$now_s")
+    estado=$(clasificar "$idle" "$min_sin_salida" "$preview" "$last_output_s" "$now_s" "$agente")
     clean_titulo="${titulo//$'\t'/ }"
     clean_titulo="${clean_titulo//$'\r'/}"
     clean_titulo="${clean_titulo//$'\n'/ }"
