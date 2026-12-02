@@ -62,6 +62,7 @@ encargo del turno, escrito en un archivo.
 - GIVEN una story sin plan WHEN la toma THEN escribe el plan en `borrador` y lo implementa en su rama.
 ### Límites (REQ-8, REQ-9)
 - GIVEN reset a las 02:40 WHEN se queda sin tokens a las 02:10 THEN a las 02:50-02:55 retoma desde la ficha.
+- GIVEN semanal al 100 % con reset el viernes 09:00 y 5 h con reset a las 02:40 WHEN arma el despertador THEN el cron queda para el viernes 09:12, no para las 02:52.
 - GIVEN gastó USD 12 de un tope de 15 WHEN la próxima corrida cuesta 3,16 THEN no la corre y la anota.
 ### Cierre (REQ-11, REQ-12)
 - GIVEN otra sesión trabajando WHEN termina su trabajo THEN espera, y apaga cuando la otra termina.
@@ -78,3 +79,6 @@ detectar sesiones trabajando.
 - Si la sesión no tiene permisos suficientes, un pedido de permiso la frena igual. REQ-2 solo lo detecta.
 - No está probado que el despertador funcione después de chocar con el límite, y se pierde si se cierra la sesión.
 - La regla de 1 hora puede apagar con una sesión ajena que trabajaba sin mostrar actividad.
+
+## Cambios
+- 2026-12-02: escenario del límite semanal en "Límites (REQ-8, REQ-9)"; el despertador usa el reset de la ventana agotada. OK de Denis: "dale, agregá el escenario a la spec".
