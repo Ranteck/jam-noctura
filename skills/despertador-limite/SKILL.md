@@ -20,6 +20,7 @@ Gestiona los resets de cuota durante turnos desatendidos usando las herramientas
 1. Ejecutá `scripts/uso-claude.sh`.
 2. Si `semanal.pct` es alto (no deja margen para el turno), avisale al usuario antes de que se vaya.
 3. Mientras quede trabajo pendiente, programá dos crons con `CronCreate`. El prompt de los dos nombra la ruta de la ficha, para retomar aunque el contexto se haya compactado:
+   - `$reset` es el `reset` más tardío entre las ventanas con `pct >= 100`; si ninguna llegó al 100 %, `cinco_horas.reset`. Si es `null`, no armes el cron exacto: queda solo el de respaldo.
    - El cron exacto del reset: `cron_expr=$(scripts/cron-despertar.sh "$reset")` (ej. `CronCreate cron: "$cron_expr" prompt: "Despertar: verificar reset de cuota y continuar turno"`).
    - El cron horario de respaldo: `CronCreate cron: "7 * * * *" prompt: "Verificación horaria de respaldo del turno"`.
 
@@ -33,7 +34,7 @@ Gestiona los resets de cuota durante turnos desatendidos usando las herramientas
 ### 3. Al despertar
 1. Leé la ficha del turno y el estado actual de tareas y ramas.
 2. Si la cuota ya se recuperó, continuá con el trabajo pendiente.
-3. Rearmá el cron de una vez para el próximo reset con `scripts/uso-claude.sh` y `scripts/cron-despertar.sh`.
+3. Rearmá el cron de una vez con `scripts/uso-claude.sh` y `scripts/cron-despertar.sh`, eligiendo `$reset` como en el paso 1.3.
 
 ### 4. Cierre del turno
 - Al finalizar todo el trabajo del turno, eliminá los crons activos con `CronDelete`.
