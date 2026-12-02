@@ -307,7 +307,18 @@ assert_eq "$res" "esperando-reset" "Codex recupera el reset semanal si el rollou
 printf '{"payload":{"rate_limits":{"secondary":{"used_percent":94,"resets_at":%s}}}}\n' "$((ep_0920 + 3 * 86400))" > "$nuevo_rollout"
 touch -d '2026-11-05 09:21:00' "$nuevo_rollout"
 res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 315 * 60))" codex)
-assert_eq "$res" "libre" "Codex usa la cuota vigente al 94 % aunque haya un rollout viejo al 100 %"
+assert_eq "$res" "esperando-reset" "Un rollout al 94 % no descarta el reset elegible al 100 %"
+rm "$nuevo_rollout"
+
+reset_codex_epoch=$((ep_0920 + 3 * 86400))
+res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 4321 "limit reached · resets 3 days" "$ep_0920" "$((reset_codex_epoch + 60))" codex)
+assert_eq "$res" "esperando-reset" "Codex sigue esperando un minuto después del reset semanal"
+res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 4335 "limit reached · resets 3 days" "$ep_0920" "$((reset_codex_epoch + 900))" codex)
+assert_eq "$res" "libre" "Codex queda libre al cumplirse la gracia"
+printf '{"payload":{"rate_limits":{"limit_id":"codex_other","secondary":{"used_percent":4,"resets_at":%s}}}}\n' "$reset_codex_epoch" > "$nuevo_rollout"
+touch -d '2026-11-05 09:21:00' "$nuevo_rollout"
+res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 315 * 60))" codex)
+assert_eq "$res" "esperando-reset" "Una cuota distinta al 4 % no oculta el reset semanal de Codex"
 rm "$nuevo_rollout"
 
 export CODEX_SESSIONS_DIR="$TMP_DIR/sessions"
@@ -333,6 +344,10 @@ printf '{"semanal":{"pct":100,"reset":"%s"}}\n' "$reset_claude" > "$TMP_DIR/clau
 printf '{"semanal":{"pct":94,"reset":"%s"}}\n' "$reset_claude" > "$TMP_DIR/claude-personal/uso.json"
 res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
 assert_eq "$res" "esperando-reset" "Claude usa el reset semanal de la cuenta al 100 %"
+res=$(clasificar si 2881 "$aviso_sin_hora" "$ep_0920" "$((ep_0920 + 2 * 86400 + 60))" claude)
+assert_eq "$res" "esperando-reset" "Claude sigue esperando un minuto después del reset semanal"
+res=$(clasificar si 2895 "$aviso_sin_hora" "$ep_0920" "$((ep_0920 + 2 * 86400 + 900))" claude)
+assert_eq "$res" "libre" "Claude queda libre al cumplirse la gracia"
 rm "$TMP_DIR/claude/uso.json"
 res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
 assert_eq "$res" "libre" "Claude sigue si falla una cuenta y la otra queda por debajo del 95 %"

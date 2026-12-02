@@ -36,7 +36,7 @@ reset_por_uso() {
         fi
         while IFS= read -r fecha; do
           if [[ -n "$fecha" ]] && epoch=$(date -d "$fecha" +%s 2>/dev/null) &&
-            (( epoch > ahora && epoch > 0 && epoch <= 4102444800 && epoch > ${reset:-0} )); then
+            (( epoch + 900 > ahora && epoch > 0 && epoch <= 4102444800 && epoch > ${reset:-0} )); then
             reset="$epoch"
           fi
         done <<< "$fechas"
@@ -46,26 +46,17 @@ reset_por_uso() {
       while IFS= read -r -d '' rollout; do
         rollout="${rollout#* }"
         # Un rollout en curso puede tener una última línea todavía incompleta.
-        if ! reset=$(jq -nRr --argjson ahora "$ahora" '
-          def ventanas_validas:
-            objects | [(.primary, .secondary) | objects
-              | select(.used_percent | numbers | . >= 0 and . <= 100)
-              | select(.resets_at | numbers | . > 0 and . <= 4102444800 and . == floor)]
-            | select(length > 0);
+        if epoch=$(jq -nRr --argjson ahora "$ahora" '
           reduce (inputs | fromjson? | objects
             | ((.payload | objects | .rate_limits), .rate_limits)
-            | ventanas_validas) as $ventanas (null; $ventanas)
-          | select(. != null)
-          | map(select(.used_percent >= 95 and .resets_at > $ahora) | .resets_at)
-          | max // 0
-        ' "$rollout" 2>/dev/null); then
-          reset=""
-          continue
+            | objects | (.primary, .secondary) | objects
+            | select(.used_percent | numbers | . >= 95 and . <= 100)
+            | .resets_at | numbers
+            | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora)
+          ) as $epoch (0; if $epoch > . then $epoch else . end)
+        ' "$rollout" 2>/dev/null) && (( epoch > ${reset:-0} )); then
+          reset="$epoch"
         fi
-        [[ -n "$reset" ]] || continue
-        # El uso más reciente prevalece aunque ninguna ventana esté cerca del límite.
-        [[ "$reset" != 0 ]] || reset=""
-        break
       done < <(
         find "${CODEX_SESSIONS_DIR:-$HOME/.codex/sessions}" -type f -name 'rollout-*.jsonl' -printf '%T@ %p\0' 2>/dev/null |
           sort -z -nr | head -z -n 20
