@@ -21,7 +21,7 @@ guardar_resets_claude() (
   guardados=$(jq -ces 'select(length == 1) | .[0] | arrays' "$archivo") || guardados='[]'
   nuevos=$(jq -cn --argjson ahora "$ahora" --argjson guardados "$guardados" '
     ($guardados + ($ARGS.positional | map(tonumber)))
-    | map(numbers | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora))
+    | map(numbers | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora) | floor)
     | unique
   ' --args "$@") || return 1
   if [[ "$nuevos" != "$guardados" ]]; then
@@ -39,7 +39,7 @@ reset_por_uso() {
   local datos epoch config_dir fechas reset=""
   case "$agente" in
     claude)
-      local uso_claude="${USO_CLAUDE_COMMAND:-${BASH_SOURCE[0]%/*}/../../despertador-limite/scripts/uso-claude.sh}"
+      local uso_claude="${USO_CLAUDE_COMMAND:-$(dirname -- "${BASH_SOURCE[0]}")/../../despertador-limite/scripts/uso-claude.sh}"
       local fecha config_dirs resets=()
       IFS=: read -r -a config_dirs <<< "${CLAUDE_USAGE_CONFIG_DIRS-$HOME/.claude:$HOME/.claude-personal}"
       for config_dir in "${config_dirs[@]}"; do
@@ -79,7 +79,7 @@ reset_por_uso() {
           | objects | (.primary, .secondary) | objects
           | select(.used_percent | numbers | . >= 95 and . <= 100)
           | .resets_at | numbers
-          | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora)
+          | select(. > 0 and . <= 4102444800 and . == floor and . + 900 > $ahora) | floor
         ) as $epoch (null; if . == null or $epoch > . then $epoch else . end)
         | . // empty
       ' < <(
@@ -208,8 +208,11 @@ clasificar() {
     fi
 
     if [[ -z "$reset_epoch" ]]; then
-      reset_epoch=$(reset_por_uso "$agente" "$ahora")
-      reset_epoch="${reset_epoch:-$(( base + 5 * 3600 ))}"
+      if ! reset_epoch=$(reset_por_uso "$agente" "$ahora") ||
+        [[ ! "$reset_epoch" =~ ^[1-9][0-9]{0,9}$ ]] ||
+        (( reset_epoch > 4102444800 )); then
+        reset_epoch=$(( base + 5 * 3600 ))
+      fi
     fi
 
     # Si hay aviso de límite pendiente (ahora < reset + 15 min), esperando-reset manda

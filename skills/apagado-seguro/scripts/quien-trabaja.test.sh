@@ -377,6 +377,19 @@ printf '{"semanal":{"pct":100,"reset":"%s"}}\n' "$reset_claude" > "$TMP_DIR/clau
 res=$(APAGADO_ESTADO_DIR="$APAGADO_ESTADO_DIR/claude-resets.json" clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
 assert_eq "$res" "esperando-reset" "Claude conserva el reset de la API si falla la ruta de estado"
 
+printf '%s\n' '{"payload":{"rate_limits":{"secondary":{"used_percent":100,"resets_at":1794140400.0}}}}' > "$rollout"
+res=$(clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" codex)
+assert_eq "$res" "esperando-reset" "Codex acepta resets_at entero escrito con .0"
+
+printf '%s\n' '[1794140400.0]' > "$APAGADO_ESTADO_DIR/claude-resets.json"
+res=$(USO_CLAUDE_COMMAND=/bin/false clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$ep_1435" claude)
+assert_eq "$res" "esperando-reset" "Claude acepta un epoch entero escrito con .0 en el estado"
+res=$(
+  reset_por_uso() { return 1; }
+  clasificar si 315 "$aviso_sin_hora" "$ep_0920" "$((ep_1435 - 1))" codex
+)
+assert_eq "$res" "esperando-reset" "Un fallo al consultar la cuota conserva el margen del fallback"
+
 for rate_limits in \
   '{"secondary":{"used_percent":94.9,"resets_at":1794500000}}' \
   '{"secondary":{"used_percent":100,"resets_at":1793800000}}' \
@@ -435,6 +448,15 @@ MOCK_STATE="$TMP_DIR/state"
 mkdir -p "$MOCK_STATE"
 export MOCK_ORCA_STATE="$MOCK_STATE"
 export ORCA_CLI_COMMAND="$MOCK_ORCA"
+
+fixture_scripts="$TMP_DIR/skills/apagado-seguro/scripts"
+mkdir -p "$fixture_scripts" "$TMP_DIR/skills/despertador-limite/scripts"
+cp "$SCRIPT_DIR/quien-trabaja.sh" "$fixture_scripts/"
+cp "$USO_CLAUDE_COMMAND" "$TMP_DIR/skills/despertador-limite/scripts/uso-claude.sh"
+printf '{"ok":true,"result":{"terminals":[{"handle":"term_ruta","agentIdentity":"claude","lastOutputAt":%s,"preview":"limit reached · resets 3 days"}]}}\n' "$((ep_0920 * 1000))" > "$MOCK_STATE/terminal_list.json"
+printf '%s\n' 'term_ruta:idle' > "$MOCK_STATE/idle_status.txt"
+res=$(cd "$fixture_scripts" && env -u USO_CLAUDE_COMMAND AHORA_EPOCH="$ep_1435" APAGADO_ESTADO_DIR="$TMP_DIR/estado-ruta" bash quien-trabaja.sh)
+assert_eq "$res" $'term_ruta\tclaude\t-\tesperando-reset\t315' "Invocación sin barra encuentra el comando de uso de Claude"
 
 # Fijar AHORA_EPOCH en 1793884800 (2026-11-05 10:20:00)
 export AHORA_EPOCH=1793884800
