@@ -43,23 +43,33 @@ reset_por_uso() {
       done
       ;;
     codex)
-      if IFS= read -r -d '' rollout < <(
-        find "${CODEX_SESSIONS_DIR:-$HOME/.codex/sessions}" -type f -name 'rollout-*.jsonl' -printf '%T@ %p\0' 2>/dev/null |
-          sort -z -nr
-      ); then
+      while IFS= read -r -d '' rollout; do
         rollout="${rollout#* }"
         # Un rollout en curso puede tener una última línea todavía incompleta.
-        reset=$(jq -nRr --argjson ahora "$ahora" '
+        if ! reset=$(jq -nRr --argjson ahora "$ahora" '
+          def ventanas_validas:
+            objects | [(.primary, .secondary) | objects
+              | select(.used_percent | numbers | . >= 0 and . <= 100)
+              | select(.resets_at | numbers | . > 0 and . <= 4102444800 and . == floor)]
+            | select(length > 0);
           reduce (inputs | fromjson? | objects
             | ((.payload | objects | .rate_limits), .rate_limits)
-            | select(. != null)) as $limites (null; $limites)
-          | objects | [(.primary, .secondary) | objects
-            | select(.used_percent | numbers | . >= 95 and . <= 100)
-            | .resets_at | numbers
-            | select(. > $ahora and . > 0 and . <= 4102444800 and . == floor)]
-          | max // empty
-        ' "$rollout" 2>/dev/null) || reset=""
-      fi
+            | ventanas_validas) as $ventanas (null; $ventanas)
+          | select(. != null)
+          | map(select(.used_percent >= 95 and .resets_at > $ahora) | .resets_at)
+          | max // 0
+        ' "$rollout" 2>/dev/null); then
+          reset=""
+          continue
+        fi
+        [[ -n "$reset" ]] || continue
+        # El uso más reciente prevalece aunque ninguna ventana esté cerca del límite.
+        [[ "$reset" != 0 ]] || reset=""
+        break
+      done < <(
+        find "${CODEX_SESSIONS_DIR:-$HOME/.codex/sessions}" -type f -name 'rollout-*.jsonl' -printf '%T@ %p\0' 2>/dev/null |
+          sort -z -nr | head -z -n 20
+      )
       ;;
   esac
   printf '%s' "$reset"

@@ -298,6 +298,18 @@ EOF
 res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 315 * 60))" codex)
 assert_eq "$res" "esperando-reset" "Codex semanal al 100 %: sigue esperando a las 5 h 15 min"
 
+nuevo_rollout="${rollout%/*}/rollout-nuevo.jsonl"
+printf '%s\n' '{"payload":{"type":"message"}}' > "$nuevo_rollout"
+touch -d '2026-11-05 09:20:00' "$rollout"
+touch -d '2026-11-05 09:21:00' "$nuevo_rollout"
+res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 315 * 60))" codex)
+assert_eq "$res" "esperando-reset" "Codex recupera el reset semanal si el rollout nuevo no trae rate_limits"
+printf '{"payload":{"rate_limits":{"secondary":{"used_percent":94,"resets_at":%s}}}}\n' "$((ep_0920 + 3 * 86400))" > "$nuevo_rollout"
+touch -d '2026-11-05 09:21:00' "$nuevo_rollout"
+res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 315 * 60))" codex)
+assert_eq "$res" "libre" "Codex usa la cuota vigente al 94 % aunque haya un rollout viejo al 100 %"
+rm "$nuevo_rollout"
+
 export CODEX_SESSIONS_DIR="$TMP_DIR/sessions"
 export USO_CLAUDE_COMMAND="$TMP_DIR/mock-uso-claude"
 export CLAUDE_USAGE_CONFIG_DIRS="$TMP_DIR/claude:$TMP_DIR/claude-personal"
