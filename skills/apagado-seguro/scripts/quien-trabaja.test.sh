@@ -289,6 +289,15 @@ echo "=== Tests de integración: quien-trabaja.sh y apagar.sh con mock orca ==="
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+mkdir -p "$TMP_DIR/sessions/2026/11/05"
+rollout="$TMP_DIR/sessions/2026/11/05/rollout-test.jsonl"
+cat > "$rollout" <<EOF
+{"payload":{"rate_limits":{"primary":{"used_percent":29,"resets_at":$((ep_0920 + 6 * 3600))},"secondary":{"used_percent":100,"resets_at":$((ep_0920 + 3 * 86400))}}}}
+{"payload":{"type":"message"}}
+EOF
+res=$(CODEX_SESSIONS_DIR="$TMP_DIR/sessions" clasificar si 315 "limit reached · resets 3 days" "$ep_0920" "$((ep_0920 + 315 * 60))" codex)
+assert_eq "$res" "esperando-reset" "Codex semanal al 100 %: sigue esperando a las 5 h 15 min"
+
 MOCK_ORCA="$TMP_DIR/mock-orca"
 
 cat << 'EOF' > "$MOCK_ORCA"
